@@ -33,8 +33,7 @@ solana_security_txt::security_txt! {
     project_url: "https://fehurune.fun",
     contacts: "link:https://x.com/FehuEtchy,link:https://fehurune.fun/.well-known/security.txt",
     policy: "https://fehurune.fun/.well-known/security.txt",
-    preferred_languages: "en",
-    source_code: "https://github.com/1Caine/fehu-program"
+    preferred_languages: "en"
 }
 
 // ------------------------------------------------------------------------------------ events
