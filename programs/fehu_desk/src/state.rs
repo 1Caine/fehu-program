@@ -12,6 +12,9 @@ pub const MIN_FIRST_DEPOSIT: u64 = 1_000_000;
 pub const MAX_TIERS: usize = 6;
 /// Most loans one wallet can have open at once.
 pub const MAX_OPEN_LOANS: usize = 8;
+/// 2% of the loan amount.
+pub const DEFAULT_COMMISSION_BPS: u16 = 200;
+pub const MAX_COMMISSION_BPS: u64 = 1_000;
 
 pub const KIND_LOAN: u8 = 0;
 pub const KIND_PLAN: u8 = 1;
@@ -27,7 +30,9 @@ pub struct Params {
     pub max_ltv_bps: u16,
     pub loan_liquidation_bps: u16,
     pub plan_liquidation_bps: u16,
-    pub flat_fee: u64,
+    /// The commission on a cash loan, in basis points of its amount, taken once when the loan opens.
+    /// A value above `MAX_COMMISSION_BPS` is the flat fee this field held before and means the default.
+    pub commission_bps: u64,
     pub min_loan: u64,
     /// No longer used: the largest loan is the wallet's share of the treasury (see `LoanTiers`).
     pub max_loan: u64,
@@ -245,10 +250,10 @@ pub struct Position {
     pub principal: u64,
     /// Principal still owed to the treasury or the pool.
     pub principal_outstanding: u64,
-    /// Loan: the flat fee. Plan: the markup.
+    /// Loan: the commission, already taken when it opened. Plan: the markup.
     pub fee: u64,
     pub fee_bps: u16,
-    /// Total to pay: principal + flat fee, or the plan price.
+    /// Total to pay: the loan amount, or the plan price.
     pub total: u64,
     pub paid: u64,
     /// Plan only.

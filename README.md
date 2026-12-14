@@ -8,7 +8,7 @@ The on-chain program behind [fehurune.fun](https://fehurune.fun), a credit desk 
 
 ## What the program does
 
-- Cash against Runes: lock Runes, receive USDC from the protocol treasury, repay the same amount plus one flat fee.
+- Cash against Runes: lock Runes, receive USDC from the protocol treasury less a one-time commission, repay exactly the loan amount.
 - Buy now, pay later: the LP pool pays for a Rune purchase, the buyer pays it off in weekly installments with a fixed markup.
 - LP pool: USDC deposits fund pay-later purchases and earn most of each markup.
 - Liquidation: only enough Runes are sold to cover what is owed, and the rest returns to the owner in the same transaction.

@@ -1,7 +1,8 @@
 //! Fehu desk: cash against Runes, pay later, and an LP pool, all in USDC on Solana.
 //!
 //! Money rules the program enforces:
-//! - A loan is repaid with exactly its principal plus one flat fee fixed when it opened.
+//! - A loan pays one commission, a share of its amount, taken once when it opens,
+//!   and is repaid with exactly the amount borrowed.
 //! - A plan's price (cost plus a markup set by its length) is fixed when it opens.
 //! - Nothing grows with time. A late plan or an expired loan gets a grace period, then liquidation.
 //! - Liquidation sells only enough to cover what is owed plus the liquidation fee and sends
@@ -105,13 +106,22 @@ pub struct RevenueSwept {
 
 // ------------------------------------------------------------------------------------ helpers
 
+/// The commission rate in force. A stored value above the cap is the flat fee from before and means the default.
+fn commission_rate(p: &Params) -> u16 {
+    if p.commission_bps > MAX_COMMISSION_BPS {
+        DEFAULT_COMMISSION_BPS
+    } else {
+        p.commission_bps as u16
+    }
+}
+
 fn validate(p: &Params) -> Result<()> {
     let ok = (1_000..=3_500).contains(&p.max_ltv_bps)
         && (4_000..=8_000).contains(&p.loan_liquidation_bps)
         && p.loan_liquidation_bps > p.max_ltv_bps + 1_000
         && (7_000..=9_500).contains(&p.plan_liquidation_bps)
-        && p.flat_fee <= 100_000_000
-        && p.min_loan > p.flat_fee
+        && p.commission_bps <= MAX_COMMISSION_BPS
+        && p.min_loan > 0
         && (7..=365).contains(&p.loan_term_days)
         && (1..=30).contains(&p.grace_days)
         && p.liquidation_fee_bps <= 1_000
@@ -566,6 +576,7 @@ pub mod fehu_desk {
             borrower.bump = ctx.bumps.borrower;
         }
         let loans = ctx.remaining_accounts.get(pool::accounts_used(&col.hops)..).unwrap_or(&[]);
+        let commission = math::bps_of(principal, commission_rate(&p));
         let borrowed = open_loan_total(borrower, loans)?;
         require!(borrowed.checked_add(principal).ok_or(DeskError::MathOverflow)? <= limit, DeskError::WalletLimit);
         require!((borrower.count as usize) < MAX_OPEN_LOANS, DeskError::TooManyLoans);
@@ -574,7 +585,9 @@ pub mod fehu_desk {
         borrower.count += 1;
         require!(principal <= c.treasury_idle, DeskError::InsufficientLiquidity);
 
-        // Runes into escrow, USDC out of the treasury.
+        // Runes into escrow, USDC out of the treasury. The commission stays behind: the borrower
+        // receives the amount less the commission and owes the amount, nothing more, whenever it is repaid.
+        let shares = c.split(commission);
         let a = &ctx.accounts;
         move_tokens(
             &a.rune_program,
@@ -591,7 +604,16 @@ pub mod fehu_desk {
             a.owner_usdc.to_account_info(),
             a.config.to_account_info(),
             &a.usdc_mint,
-            principal,
+            principal - commission,
+            Some(config_seeds!(c)),
+        )?;
+        move_tokens(
+            &a.usdc_program,
+            a.treasury_vault.to_account_info(),
+            a.buffer_vault.to_account_info(),
+            a.config.to_account_info(),
+            &a.usdc_mint,
+            shares.buffer,
             Some(config_seeds!(c)),
         )?;
 
@@ -606,8 +628,8 @@ pub mod fehu_desk {
         pos.amount = amount;
         pos.principal = principal;
         pos.principal_outstanding = principal;
-        pos.fee = p.flat_fee;
-        pos.total = principal + p.flat_fee;
+        pos.fee = commission;
+        pos.total = principal;
         pos.exposure = principal;
         pos.opened_at = now;
         pos.due_at = now + p.loan_term_days as i64 * DAY;
@@ -625,6 +647,7 @@ pub mod fehu_desk {
         c.next_id += 1;
         c.treasury_idle -= principal;
         c.treasury_lent += principal;
+        c.book(&shares);
         ctx.accounts.collateral.exposure += principal;
         ctx.accounts.collateral.loan_exposure += principal;
 
@@ -634,19 +657,20 @@ pub mod fehu_desk {
             mint: ctx.accounts.mint.key(),
             amount,
             principal,
-            fee: p.flat_fee,
+            fee: commission,
             price_pico,
             due_at: ctx.accounts.position.due_at,
         });
         Ok(())
     }
 
-    /// Repay the principal plus the flat fee and take the Runes back.
+    /// Repay the amount borrowed and take the Runes back. The commission was taken when the loan opened.
     pub fn repay_loan(ctx: Context<Repay>) -> Result<()> {
         let pos = &ctx.accounts.position;
         require!(pos.kind == KIND_LOAN && pos.status == STATUS_ACTIVE, DeskError::BadStatus);
         let principal = pos.principal_outstanding;
-        let fee = pos.fee;
+        // Zero for every loan opened under the commission. A loan from before it still owes its flat fee here.
+        let fee = pos.total.saturating_sub(principal);
         let lp_cut = ctx.accounts.config.lp_cut(fee, pos.lp_fee_share_bps);
         let shares = ctx.accounts.config.split(fee - lp_cut);
         let to_treasury = principal + fee - lp_cut;
@@ -920,7 +944,7 @@ pub mod fehu_desk {
         let owed = pos.owed();
         let s = math::settle(owed, pos.liq_fee, proceeds);
         let to_principal = s.to_debt.min(pos.principal_outstanding);
-        let debt_fee_part = s.to_debt - to_principal; // flat fee (loan) or markup (plan)
+        let debt_fee_part = s.to_debt - to_principal; // markup (plan); nothing for a loan, its commission was taken at the start
         let lp_debt_fee = ctx.accounts.config.lp_cut(debt_fee_part, pos.lp_share_bps);
         let lp_liq_fee = ctx.accounts.config.lp_cut(s.to_fee, pos.lp_fee_share_bps);
         let revenue = (debt_fee_part - lp_debt_fee) + (s.to_fee - lp_liq_fee);
@@ -1215,6 +1239,8 @@ pub struct OpenLoan<'info> {
     pub owner_usdc: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, seeds = [b"treasury"], bump = config.treasury_bump)]
     pub treasury_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut, seeds = [b"buffer"], bump = config.buffer_bump)]
+    pub buffer_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(init_if_needed, payer = owner, space = 8 + Borrower::INIT_SPACE, seeds = [b"borrower", owner.key().as_ref()], bump)]
     pub borrower: Box<Account<'info, Borrower>>,
     /// CHECK: the admin's limit steps, by address. It may not exist yet, and then the built-in steps apply.
