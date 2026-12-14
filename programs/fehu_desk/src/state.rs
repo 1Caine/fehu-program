@@ -14,6 +14,8 @@ pub const MAX_TIERS: usize = 6;
 pub const MAX_OPEN_LOANS: usize = 8;
 /// 2% of the loan amount.
 pub const DEFAULT_COMMISSION_BPS: u16 = 200;
+/// The smallest loan that goes with the default commission: 20 USDC.
+pub const DEFAULT_MIN_LOAN: u64 = 20_000_000;
 pub const MAX_COMMISSION_BPS: u64 = 1_000;
 
 pub const KIND_LOAN: u8 = 0;
@@ -31,7 +33,8 @@ pub struct Params {
     pub loan_liquidation_bps: u16,
     pub plan_liquidation_bps: u16,
     /// The commission on a cash loan, in basis points of its amount, taken once when the loan opens.
-    /// A value above `MAX_COMMISSION_BPS` is the flat fee this field held before and means the default.
+    /// A value above `MAX_COMMISSION_BPS` is the flat fee this field held before. Until the admin saves the
+    /// settings again it means the defaults: `DEFAULT_COMMISSION_BPS` and a smallest loan of `DEFAULT_MIN_LOAN`.
     pub commission_bps: u64,
     pub min_loan: u64,
     /// No longer used: the largest loan is the wallet's share of the treasury (see `LoanTiers`).

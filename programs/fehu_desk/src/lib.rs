@@ -106,12 +106,13 @@ pub struct RevenueSwept {
 
 // ------------------------------------------------------------------------------------ helpers
 
-/// The commission rate in force. A stored value above the cap is the flat fee from before and means the default.
-fn commission_rate(p: &Params) -> u16 {
+/// The loan pricing in force: the commission rate and the smallest loan. A stored commission above the cap is
+/// the flat fee from before, so until the settings are saved again both come from the defaults.
+fn loan_pricing(p: &Params) -> (u16, u64) {
     if p.commission_bps > MAX_COMMISSION_BPS {
-        DEFAULT_COMMISSION_BPS
+        (DEFAULT_COMMISSION_BPS, DEFAULT_MIN_LOAN)
     } else {
-        p.commission_bps as u16
+        (p.commission_bps as u16, p.min_loan)
     }
 }
 
@@ -562,7 +563,8 @@ pub mod fehu_desk {
         require!(col.enabled, DeskError::CollateralDisabled);
 
         let value = math::value(amount, col.decimals, price_pico)?;
-        require!(principal >= p.min_loan, DeskError::BelowMinimum);
+        let (commission_bps, min_loan) = loan_pricing(&p);
+        require!(principal >= min_loan, DeskError::BelowMinimum);
         require!(principal <= math::bps_of(value, p.max_ltv_bps), DeskError::AboveMaximum);
         // Per Rune: total debt stays under what the market can absorb.
         require!(now - col.liquidity_cap_at <= p.cap_max_age_secs as i64, DeskError::CapStale);
@@ -576,7 +578,7 @@ pub mod fehu_desk {
             borrower.bump = ctx.bumps.borrower;
         }
         let loans = ctx.remaining_accounts.get(pool::accounts_used(&col.hops)..).unwrap_or(&[]);
-        let commission = math::bps_of(principal, commission_rate(&p));
+        let commission = math::bps_of(principal, commission_bps);
         let borrowed = open_loan_total(borrower, loans)?;
         require!(borrowed.checked_add(principal).ok_or(DeskError::MathOverflow)? <= limit, DeskError::WalletLimit);
         require!((borrower.count as usize) < MAX_OPEN_LOANS, DeskError::TooManyLoans);
