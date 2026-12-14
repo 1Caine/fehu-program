@@ -1,0 +1,17 @@
+[workspace]
+members = ["programs/*"]
+resolver = "2"
+
+# The toolchain the verifiable build uses (solana-verify picks its build image from this).
+[workspace.metadata.cli]
+solana = "4.2.0"
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+opt-level = "z"
+
+[profile.release.build-override]
+opt-level = 3
+incremental = false

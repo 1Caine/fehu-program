@@ -1,0 +1,31 @@
+# Builds the program the same way a verifier does and keeps the binary as an artifact.
+name: Verifiable build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install solana-verify
+        run: |
+          curl -sSfL -o solana-verify https://github.com/solana-foundation/solana-verifiable-build/releases/download/v0.6.1/solana-verify-0.6.1-linux
+          curl -sSfL -o solana-verify.sha256 https://github.com/solana-foundation/solana-verifiable-build/releases/download/v0.6.1/solana-verify-0.6.1-linux.sha256
+          echo "$(cut -d' ' -f1 solana-verify.sha256)  solana-verify" | sha256sum -c -
+          chmod +x solana-verify
+          sudo mv solana-verify /usr/local/bin/solana-verify
+          rm solana-verify.sha256
+      - name: Build
+        run: solana-verify build --library-name fehu_desk --arch v3
+      - name: Hash
+        run: |
+          ls -l target/deploy/fehu_desk.so
+          solana-verify get-executable-hash target/deploy/fehu_desk.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fehu_desk
+          path: target/deploy/fehu_desk.so

@@ -1,0 +1,16 @@
+[toolchain]
+package_manager = "pnpm"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+fehu_desk = "FehujV8smPJ8XQ8wuWvzhgibsnRyJtXyHGqbowLs1Efk"
+
+[programs.mainnet]
+fehu_desk = "FehujV8smPJ8XQ8wuWvzhgibsnRyJtXyHGqbowLs1Efk"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
